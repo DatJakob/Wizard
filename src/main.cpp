@@ -22,12 +22,17 @@ void setup() {
                 gameState.brightnessPercent);
 
   initDisplayAndTouch(gameState.brightnessPercent);
+  const uint32_t heapBeforeUi = ESP.getFreeHeap();
   initWizardUi(gameState);
+  enableDisplayBacklight();
 
-  Serial.printf("[WizardCYD] Ready (players=%u, round=%u, freeHeap=%lu)\n",
+  const uint32_t heapAfterUi = ESP.getFreeHeap();
+  Serial.printf("[WizardCYD] Ready (players=%u, round=%u, uiHeap=%luB, freeHeap=%luB, maxAlloc=%luB)\n",
                 gameState.playerCount,
                 gameState.currentRound,
-                static_cast<unsigned long>(ESP.getFreeHeap()));
+                static_cast<unsigned long>(heapBeforeUi > heapAfterUi ? (heapBeforeUi - heapAfterUi) : 0),
+                static_cast<unsigned long>(heapAfterUi),
+                static_cast<unsigned long>(ESP.getMaxAllocHeap()));
 }
 
 void loop() {

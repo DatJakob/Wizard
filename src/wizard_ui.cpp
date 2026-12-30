@@ -48,11 +48,14 @@ constexpr uint32_t kColMarginTier4 = 0x475569;  // Rounds 16-20
 constexpr lv_coord_t kScorepadTopH = 28;
 constexpr lv_coord_t kScorepadHeaderH = 24;
 constexpr lv_coord_t kScorepadGridY = kScorepadTopH + kScorepadHeaderH;  // 52
-constexpr lv_coord_t kScorepadGridH = 154;  // 7 rows * 22 px
 constexpr lv_coord_t kScorepadRowH = 22;
+constexpr uint8_t kVisibleRows = 7;
+constexpr lv_coord_t kScorepadGridH = kVisibleRows * kScorepadRowH;  // 154
 constexpr lv_coord_t kMarginColW = 24;
 constexpr lv_coord_t kScorepadBottomY = 206;
 constexpr lv_coord_t kScorepadBottomH = 34;
+constexpr uint8_t kKbCharCount = 26;
+constexpr uint8_t kMaxEntryNums = kMaxRounds + 1;  // 0..20
 
 enum class ScreenId : uint8_t {
   kScorepad = 0,
@@ -66,6 +69,13 @@ enum class EntryMode : uint8_t {
   kBids = 0,
   kTricks = 1,
 };
+
+// Shared lightweight styles (reduces per-object LVGL RAM dramatically)
+lv_style_t gStyleCellBase;
+lv_style_t gStyleScore14;
+lv_style_t gStyleScore12;
+lv_style_t gStyleBid;
+lv_style_t gStyleMargin;
 
 WizardGameState *gState = nullptr;
 ScreenId gCurrentScreen = ScreenId::kScorepad;
@@ -88,6 +98,7 @@ char gNameBuffer[kMaxNameLen + 1];
 bool gNameShift = true;
 bool gNameNumbers = false;
 bool gNameClearOnFirstKey = false;
+char gKbChars[kKbCharCount];
 
 // Options overlay state
 bool gOptionsResetArmed = false;
@@ -100,39 +111,51 @@ lv_obj_t *gSetupScreen = nullptr;
 lv_obj_t *gRankingsScreen = nullptr;
 lv_obj_t *gOptionsOverlay = nullptr;
 
-// Scorepad widgets
+// Scorepad widgets (virtualized 7-row window)
 lv_obj_t *gSpTitleRoundLabel = nullptr;
 lv_obj_t *gSpHeaderRow = nullptr;
 lv_obj_t *gSpHeaderBoxes[kMaxPlayers] = {};
 lv_obj_t *gSpHeaderLabels[kMaxPlayers] = {};
 lv_obj_t *gSpDealerBars[kMaxPlayers] = {};
-lv_obj_t *gSpScrollCont = nullptr;
-lv_obj_t *gSpRowObjs[kMaxRounds] = {};
-lv_obj_t *gSpMarginBoxes[kMaxRounds] = {};
-lv_obj_t *gSpMarginLabels[kMaxRounds] = {};
-lv_obj_t *gSpScoreBoxes[kMaxRounds][kMaxPlayers] = {};
-lv_obj_t *gSpScoreLabels[kMaxRounds][kMaxPlayers] = {};
-lv_obj_t *gSpBidBoxes[kMaxRounds][kMaxPlayers] = {};
-lv_obj_t *gSpBidLabels[kMaxRounds][kMaxPlayers] = {};
+lv_obj_t *gSpGridCont = nullptr;
+lv_obj_t *gSpRowObjs[kVisibleRows] = {};
+lv_obj_t *gSpMarginLabels[kVisibleRows] = {};
+lv_obj_t *gSpScoreLabels[kVisibleRows][kMaxPlayers] = {};
+lv_obj_t *gSpBidLabels[kVisibleRows][kMaxPlayers] = {};
+lv_obj_t *gSpUpBtn = nullptr;
+lv_obj_t *gSpDownBtn = nullptr;
 lv_obj_t *gSpCtaBtn = nullptr;
 lv_obj_t *gSpCtaLabel = nullptr;
 uint8_t gSpBuiltPlayerCount = 0;
+uint8_t gSpTopRow = 0;
 
-// Entry widgets
+// Entry widgets (pre-allocated once, repositioned/updated in place)
 lv_obj_t *gEntryTopBar = nullptr;
 lv_obj_t *gEntryTitleLabel = nullptr;
 lv_obj_t *gEntryModeSwitchBtn = nullptr;
 lv_obj_t *gEntryModeSwitchLabel = nullptr;
 lv_obj_t *gEntrySumLabel = nullptr;
 lv_obj_t *gEntryPlayerStrip = nullptr;
+lv_obj_t *gEntryPlayerCards[kMaxPlayers] = {};
+lv_obj_t *gEntryPlayerNameLbls[kMaxPlayers] = {};
+lv_obj_t *gEntryPlayerValLbls[kMaxPlayers] = {};
+lv_obj_t *gEntryPlayerBidLbls[kMaxPlayers] = {};
 lv_obj_t *gEntryNumGrid = nullptr;
+lv_obj_t *gEntryNumBtns[kMaxEntryNums] = {};
+lv_obj_t *gEntryNumLbls[kMaxEntryNums] = {};
 lv_obj_t *gEntryStatusLabel = nullptr;
 lv_obj_t *gEntrySaveBtn = nullptr;
 lv_obj_t *gEntrySaveLabel = nullptr;
 
-// Name editor widgets
+// Name editor widgets (pre-allocated once, updated in place)
 lv_obj_t *gNamePreviewLabel = nullptr;
 lv_obj_t *gNameKeyContainer = nullptr;
+lv_obj_t *gKbCharBtns[kKbCharCount] = {};
+lv_obj_t *gKbCharLabels[kKbCharCount] = {};
+lv_obj_t *gKbShiftBtn = nullptr;
+lv_obj_t *gKbShiftLabel = nullptr;
+lv_obj_t *gKbModeBtn = nullptr;
+lv_obj_t *gKbModeLabel = nullptr;
 
 // Setup widgets
 lv_obj_t *gSetupResumeBtn = nullptr;
@@ -143,9 +166,13 @@ lv_obj_t *gSetupNameLabels[kMaxPlayers] = {};
 lv_obj_t *gSetupRuleBtn = nullptr;
 lv_obj_t *gSetupRuleLabel = nullptr;
 
-// Rankings widgets
+// Rankings widgets (pre-allocated once, updated in place)
 lv_obj_t *gRankTitleLabel = nullptr;
-lv_obj_t *gRankListCont = nullptr;
+lv_obj_t *gRankRows[kMaxPlayers] = {};
+lv_obj_t *gRankPosLbls[kMaxPlayers] = {};
+lv_obj_t *gRankNameLbls[kMaxPlayers] = {};
+lv_obj_t *gRankHitsLbls[kMaxPlayers] = {};
+lv_obj_t *gRankScoreLbls[kMaxPlayers] = {};
 
 // Options widgets
 lv_obj_t *gOptBrightnessLabel = nullptr;
@@ -157,15 +184,47 @@ lv_obj_t *gOptResetLabel = nullptr;
 
 // Forward declarations
 void showScreen(ScreenId id);
-void refreshScorepad();
-void rebuildEntryPlayerStrip();
-void rebuildEntryNumGrid();
+void refreshScorepad(bool autoScroll = false);
+void layoutEntryWidgets();
 void refreshEntryUi();
-void rebuildKeyboard();
+void updateKeyboardLabels();
 void refreshNamePreview();
 void refreshSetupUi();
 void refreshRankingsUi();
 void refreshOptionsUi();
+
+void initStyles() {
+  lv_style_init(&gStyleCellBase);
+  lv_style_set_bg_opa(&gStyleCellBase, LV_OPA_COVER);
+  lv_style_set_border_width(&gStyleCellBase, 1);
+  lv_style_set_border_side(&gStyleCellBase,
+                           static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT));
+  lv_style_set_radius(&gStyleCellBase, 0);
+  lv_style_set_text_align(&gStyleCellBase, LV_TEXT_ALIGN_CENTER);
+  lv_style_set_pad_left(&gStyleCellBase, 0);
+  lv_style_set_pad_right(&gStyleCellBase, 0);
+  lv_style_set_pad_bottom(&gStyleCellBase, 0);
+
+  lv_style_init(&gStyleScore14);
+  lv_style_set_text_font(&gStyleScore14, &lv_font_montserrat_14);
+  lv_style_set_pad_top(&gStyleScore14, 3);
+  lv_style_set_border_color(&gStyleScore14, lv_color_hex(kColSubBorder));
+
+  lv_style_init(&gStyleScore12);
+  lv_style_set_text_font(&gStyleScore12, &lv_font_montserrat_12);
+  lv_style_set_pad_top(&gStyleScore12, 4);
+  lv_style_set_border_color(&gStyleScore12, lv_color_hex(kColSubBorder));
+
+  lv_style_init(&gStyleBid);
+  lv_style_set_text_font(&gStyleBid, &lv_font_montserrat_12);
+  lv_style_set_pad_top(&gStyleBid, 4);
+  lv_style_set_border_color(&gStyleBid, lv_color_hex(kColGridBorder));
+
+  lv_style_init(&gStyleMargin);
+  lv_style_set_text_font(&gStyleMargin, &lv_font_montserrat_12);
+  lv_style_set_pad_top(&gStyleMargin, 4);
+  lv_style_set_border_color(&gStyleMargin, lv_color_hex(kColGridBorder));
+}
 
 // Utility helpers
 lv_obj_t *makePlainBox(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h,
@@ -262,7 +321,7 @@ void openNameEditor(uint8_t playerIdx, ScreenId returnTo) {
   gNameNumbers = false;
   gNameClearOnFirstKey = isDefaultPlayerName(playerIdx, gNameBuffer);
   gNameShift = (std::strlen(gNameBuffer) == 0) || gNameClearOnFirstKey;
-  rebuildKeyboard();
+  updateKeyboardLabels();
   refreshNamePreview();
   showScreen(ScreenId::kNameEditor);
 }
@@ -299,6 +358,7 @@ void openEntryScreen(uint8_t round1Based, EntryMode mode, bool editingExisting) 
     }
   }
 
+  layoutEntryWidgets();
   refreshEntryUi();
   showScreen(ScreenId::kEntry);
 }
@@ -348,11 +408,16 @@ void onScorepadHeaderClicked(lv_event_t *e) {
   openNameEditor(playerIdx, ScreenId::kScorepad);
 }
 
-void onScorepadRowShortClicked(lv_event_t *e) {
+void onScorepadRowClicked(lv_event_t *e) {
   if (gState == nullptr) {
     return;
   }
-  const uint8_t round1Based = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  const uint8_t visIdx = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  const uint8_t maxR = maxRoundsForPlayers(gState->playerCount);
+  const uint8_t round1Based = static_cast<uint8_t>(gSpTopRow + visIdx + 1);
+  if (round1Based < 1 || round1Based > maxR) {
+    return;
+  }
   const RoundData &rd = gState->rounds[round1Based - 1];
 
   if (rd.completed) {
@@ -370,19 +435,26 @@ void onScorepadRowShortClicked(lv_event_t *e) {
 
 void onScorepadScrollUp(lv_event_t *e) {
   static_cast<void>(e);
-  lv_coord_t y = lv_obj_get_scroll_y(gSpScrollCont);
-  y = max<lv_coord_t>(0, y - (kScorepadRowH * 3));
-  lv_obj_scroll_to_y(gSpScrollCont, y, LV_ANIM_OFF);
+  if (gSpTopRow == 0) {
+    return;
+  }
+  gSpTopRow = (gSpTopRow > 3) ? static_cast<uint8_t>(gSpTopRow - 3) : 0;
+  refreshScorepad(false);
 }
 
 void onScorepadScrollDown(lv_event_t *e) {
   static_cast<void>(e);
-  const lv_coord_t y = lv_obj_get_scroll_y(gSpScrollCont);
-  const lv_coord_t bottom = lv_obj_get_scroll_bottom(gSpScrollCont);
-  const lv_coord_t step = min<lv_coord_t>(bottom, kScorepadRowH * 3);
-  if (step > 0) {
-    lv_obj_scroll_to_y(gSpScrollCont, y + step, LV_ANIM_OFF);
+  if (gState == nullptr) {
+    return;
   }
+  const uint8_t maxR = maxRoundsForPlayers(gState->playerCount);
+  const uint8_t maxTop = (maxR > kVisibleRows) ? static_cast<uint8_t>(maxR - kVisibleRows) : 0;
+  if (gSpTopRow >= maxTop) {
+    return;
+  }
+  const uint8_t nextTop = static_cast<uint8_t>(gSpTopRow + 3);
+  gSpTopRow = (nextTop > maxTop) ? maxTop : nextTop;
+  refreshScorepad(false);
 }
 
 void onScorepadCtaClicked(lv_event_t *e) {
@@ -401,24 +473,30 @@ void onScorepadCtaClicked(lv_event_t *e) {
 }
 
 void rebuildScorepadGrid() {
-  if (gState == nullptr || gSpScrollCont == nullptr || gSpHeaderRow == nullptr) {
+  if (gState == nullptr || gSpGridCont == nullptr || gSpHeaderRow == nullptr) {
     return;
   }
 
   lv_obj_clean(gSpHeaderRow);
-  lv_obj_clean(gSpScrollCont);
+  lv_obj_clean(gSpGridCont);
 
   const uint8_t n = gState->playerCount;
-  const uint8_t maxR = maxRoundsForPlayers(n);
   const lv_coord_t availW = kScreenWidth - kMarginColW;  // 296 px
   const lv_coord_t baseColW = static_cast<lv_coord_t>(availW / n);
 
-  // Corner "#" cell
-  lv_obj_t *corner = makePlainBox(gSpHeaderRow, 0, 0, kMarginColW, kScorepadHeaderH, kColSlateHeader);
-  lv_obj_set_style_border_width(corner, 1, LV_PART_MAIN);
-  lv_obj_set_style_border_color(corner, lv_color_hex(kColGridBorder), LV_PART_MAIN);
-  lv_obj_t *cornerLbl = makeLabel(corner, 0, 0, kMarginColW, 0, "#", &lv_font_montserrat_12, kColWhite, LV_TEXT_ALIGN_CENTER);
-  lv_obj_center(cornerLbl);
+  // Corner "#" cell (single label with shared style)
+  lv_obj_t *corner = lv_label_create(gSpHeaderRow);
+  lv_obj_remove_style_all(corner);
+  lv_obj_add_style(corner, &gStyleCellBase, LV_PART_MAIN);
+  lv_obj_add_style(corner, &gStyleMargin, LV_PART_MAIN);
+  lv_obj_set_pos(corner, 0, 0);
+  lv_obj_set_size(corner, kMarginColW, kScorepadHeaderH);
+  lv_obj_set_style_bg_color(corner, lv_color_hex(kColSlateHeader), LV_PART_MAIN);
+  lv_obj_set_style_text_color(corner, lv_color_hex(kColWhite), LV_PART_MAIN);
+  lv_obj_set_style_border_side(corner,
+                               static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_TOP),
+                               LV_PART_MAIN);
+  lv_label_set_text(corner, "#");
 
   // Player header boxes
   for (uint8_t p = 0; p < kMaxPlayers; p++) {
@@ -438,17 +516,18 @@ void rebuildScorepadGrid() {
     lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(hdr, 1, LV_PART_MAIN);
     lv_obj_set_style_border_color(hdr, lv_color_hex(kColGridBorder), LV_PART_MAIN);
-    lv_obj_set_style_border_side(hdr, static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_TOP), LV_PART_MAIN);
+    lv_obj_set_style_border_side(hdr,
+                                 static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_TOP),
+                                 LV_PART_MAIN);
     lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(hdr, onScorepadHeaderClicked, LV_EVENT_SHORT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(p)));
+    lv_obj_add_event_cb(hdr, onScorepadHeaderClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(p)));
 
     lv_obj_t *bar = makePlainBox(hdr, 0, 0, colW, 3, kColGold);
     lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
 
-    const lv_font_t *hdrFont = (n >= 5) ? &lv_font_montserrat_12 : &lv_font_montserrat_12;
     lv_obj_t *lbl = lv_label_create(hdr);
     lv_obj_set_width(lbl, colW - 2);
-    lv_obj_set_style_text_font(lbl, hdrFont, LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, LV_PART_MAIN);
     lv_obj_set_style_text_color(lbl, lv_color_hex(kColTextDark), LV_PART_MAIN);
     lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_CLIP);
@@ -460,93 +539,76 @@ void rebuildScorepadGrid() {
     curX += colW;
   }
 
-  for (uint8_t r = 0; r < kMaxRounds; r++) {
-    gSpRowObjs[r] = nullptr;
-    gSpMarginBoxes[r] = nullptr;
-    gSpMarginLabels[r] = nullptr;
+  for (uint8_t v = 0; v < kVisibleRows; v++) {
+    gSpRowObjs[v] = nullptr;
+    gSpMarginLabels[v] = nullptr;
     for (uint8_t p = 0; p < kMaxPlayers; p++) {
-      gSpScoreBoxes[r][p] = nullptr;
-      gSpScoreLabels[r][p] = nullptr;
-      gSpBidBoxes[r][p] = nullptr;
-      gSpBidLabels[r][p] = nullptr;
+      gSpScoreLabels[v][p] = nullptr;
+      gSpBidLabels[v][p] = nullptr;
     }
   }
 
-  const lv_font_t *scoreFont = (n <= 4) ? &lv_font_montserrat_14 : &lv_font_montserrat_12;
+  lv_style_t *scoreStyle = (n <= 4) ? &gStyleScore14 : &gStyleScore12;
 
-  for (uint8_t r = 0; r < maxR; r++) {
-    const uint8_t round1 = static_cast<uint8_t>(r + 1);
-    lv_obj_t *row = lv_obj_create(gSpScrollCont);
+  // Build ONLY kVisibleRows (7) fixed rows using single-label cells
+  for (uint8_t v = 0; v < kVisibleRows; v++) {
+    lv_obj_t *row = lv_obj_create(gSpGridCont);
     lv_obj_remove_style_all(row);
-    lv_obj_set_pos(row, 0, r * kScorepadRowH);
+    lv_obj_set_pos(row, 0, static_cast<lv_coord_t>(v * kScorepadRowH));
     lv_obj_set_size(row, kScreenWidth, kScorepadRowH);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(row, onScorepadRowShortClicked, LV_EVENT_SHORT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(round1)));
-    gSpRowObjs[r] = row;
+    lv_obj_add_event_cb(row, onScorepadRowClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(v)));
+    gSpRowObjs[v] = row;
 
-    // Left margin round box
-    lv_obj_t *mBox = makePlainBox(row, 0, 0, kMarginColW, kScorepadRowH, marginColorForRound(round1));
-    lv_obj_add_flag(mBox, LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_style_border_width(mBox, 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(mBox, lv_color_hex(kColGridBorder), LV_PART_MAIN);
-    lv_obj_set_style_border_side(mBox, static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT), LV_PART_MAIN);
-
-    char rStr[8];
-    snprintf(rStr, sizeof(rStr), "%u", round1);
-    lv_obj_t *mLbl = lv_label_create(mBox);
-    lv_obj_set_style_text_font(mLbl, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_set_style_text_color(mLbl, lv_color_hex(round1 >= 16 ? kColWhite : kColTextDark), LV_PART_MAIN);
-    lv_label_set_text(mLbl, rStr);
-    lv_obj_center(mLbl);
-    gSpMarginBoxes[r] = mBox;
-    gSpMarginLabels[r] = mLbl;
+    // Margin round number cell (single label)
+    lv_obj_t *mLbl = lv_label_create(row);
+    lv_obj_remove_style_all(mLbl);
+    lv_obj_add_style(mLbl, &gStyleCellBase, LV_PART_MAIN);
+    lv_obj_add_style(mLbl, &gStyleMargin, LV_PART_MAIN);
+    lv_obj_set_pos(mLbl, 0, 0);
+    lv_obj_set_size(mLbl, kMarginColW, kScorepadRowH);
+    lv_obj_clear_flag(mLbl, LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_text(mLbl, "");
+    gSpMarginLabels[v] = mLbl;
 
     curX = kMarginColW;
     for (uint8_t p = 0; p < n; p++) {
       const lv_coord_t colW = (p == n - 1) ? static_cast<lv_coord_t>(kScreenWidth - curX) : baseColW;
       const lv_coord_t bidW = static_cast<lv_coord_t>((colW * 33) / 100);
       const lv_coord_t scoreW = static_cast<lv_coord_t>(colW - bidW);
-      const uint32_t rowBg = (r % 2 == 0) ? kColRowOdd : kColRowEven;
 
-      // Score sub-cell (left ~67%)
-      lv_obj_t *sBox = makePlainBox(row, curX, 0, scoreW, kScorepadRowH, rowBg);
-      lv_obj_add_flag(sBox, LV_OBJ_FLAG_EVENT_BUBBLE);
-      lv_obj_set_style_border_width(sBox, 1, LV_PART_MAIN);
-      lv_obj_set_style_border_color(sBox, lv_color_hex(kColSubBorder), LV_PART_MAIN);
-      lv_obj_set_style_border_side(sBox, static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT), LV_PART_MAIN);
-
-      lv_obj_t *sLbl = lv_label_create(sBox);
-      lv_obj_set_style_text_font(sLbl, scoreFont, LV_PART_MAIN);
-      lv_obj_set_style_text_color(sLbl, lv_color_hex(kColTextDark), LV_PART_MAIN);
+      // Score cell (single label)
+      lv_obj_t *sLbl = lv_label_create(row);
+      lv_obj_remove_style_all(sLbl);
+      lv_obj_add_style(sLbl, &gStyleCellBase, LV_PART_MAIN);
+      lv_obj_add_style(sLbl, scoreStyle, LV_PART_MAIN);
+      lv_obj_set_pos(sLbl, curX, 0);
+      lv_obj_set_size(sLbl, scoreW, kScorepadRowH);
+      lv_obj_clear_flag(sLbl, LV_OBJ_FLAG_CLICKABLE);
       lv_label_set_text(sLbl, "");
-      lv_obj_center(sLbl);
 
-      // Bid sub-cell (right ~33%)
-      lv_obj_t *bBox = makePlainBox(row, curX + scoreW, 0, bidW, kScorepadRowH, rowBg);
-      lv_obj_add_flag(bBox, LV_OBJ_FLAG_EVENT_BUBBLE);
-      lv_obj_set_style_border_width(bBox, 1, LV_PART_MAIN);
-      lv_obj_set_style_border_color(bBox, lv_color_hex(kColGridBorder), LV_PART_MAIN);
-      lv_obj_set_style_border_side(bBox, static_cast<lv_border_side_t>(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_RIGHT), LV_PART_MAIN);
-
-      lv_obj_t *bLbl = lv_label_create(bBox);
-      lv_obj_set_style_text_font(bLbl, &lv_font_montserrat_12, LV_PART_MAIN);
-      lv_obj_set_style_text_color(bLbl, lv_color_hex(kColTextDark), LV_PART_MAIN);
+      // Bid cell (single label)
+      lv_obj_t *bLbl = lv_label_create(row);
+      lv_obj_remove_style_all(bLbl);
+      lv_obj_add_style(bLbl, &gStyleCellBase, LV_PART_MAIN);
+      lv_obj_add_style(bLbl, &gStyleBid, LV_PART_MAIN);
+      lv_obj_set_pos(bLbl, static_cast<lv_coord_t>(curX + scoreW), 0);
+      lv_obj_set_size(bLbl, bidW, kScorepadRowH);
+      lv_obj_clear_flag(bLbl, LV_OBJ_FLAG_CLICKABLE);
       lv_label_set_text(bLbl, "");
-      lv_obj_center(bLbl);
 
-      gSpScoreBoxes[r][p] = sBox;
-      gSpScoreLabels[r][p] = sLbl;
-      gSpBidBoxes[r][p] = bBox;
-      gSpBidLabels[r][p] = bLbl;
+      gSpScoreLabels[v][p] = sLbl;
+      gSpBidLabels[v][p] = bLbl;
       curX += colW;
     }
   }
 
   gSpBuiltPlayerCount = n;
+  gSpTopRow = 0;
 }
 
-void refreshScorepad() {
+void refreshScorepad(bool autoScroll) {
   if (gState == nullptr) {
     return;
   }
@@ -555,6 +617,15 @@ void refreshScorepad() {
 
   if (gSpBuiltPlayerCount != n) {
     rebuildScorepadGrid();
+  }
+
+  const uint8_t maxTop = (maxR > kVisibleRows) ? static_cast<uint8_t>(maxR - kVisibleRows) : 0;
+  if (autoScroll && gState->phase != RoundPhase::kGameOver) {
+    const uint8_t desired = (gState->currentRound > 4) ? static_cast<uint8_t>(gState->currentRound - 4) : 0;
+    gSpTopRow = (desired > maxTop) ? maxTop : desired;
+  }
+  if (gSpTopRow > maxTop) {
+    gSpTopRow = maxTop;
   }
 
   // Top title
@@ -583,36 +654,56 @@ void refreshScorepad() {
     }
   }
 
-  // Grid cells
+  // Pre-compute running totals for rounds before gSpTopRow
   int16_t runningTotal[kMaxPlayers] = {};
-  for (uint8_t r = 0; r < maxR; r++) {
+  for (uint8_t r = 0; r < gSpTopRow && r < maxR; r++) {
+    const RoundData &rd = gState->rounds[r];
+    if (rd.completed) {
+      for (uint8_t p = 0; p < n; p++) {
+        runningTotal[p] += calculateRoundDelta(rd.bid[p], rd.tricks[p]);
+      }
+    }
+  }
+
+  // Populate the 7 visible rows
+  for (uint8_t v = 0; v < kVisibleRows; v++) {
+    const uint8_t r = static_cast<uint8_t>(gSpTopRow + v);
+    if (r >= maxR) {
+      lv_obj_add_flag(gSpRowObjs[v], LV_OBJ_FLAG_HIDDEN);
+      continue;
+    }
+    lv_obj_clear_flag(gSpRowObjs[v], LV_OBJ_FLAG_HIDDEN);
+
     const uint8_t round1 = static_cast<uint8_t>(r + 1);
     const RoundData &rd = gState->rounds[r];
     const bool isCurrent = (gState->phase != RoundPhase::kGameOver) && (round1 == gState->currentRound);
     const uint32_t baseRowBg = isCurrent ? kColRowActive : ((r % 2 == 0) ? kColRowOdd : kColRowEven);
 
-    // Margin shading
+    // Margin cell
+    char rStr[8];
+    snprintf(rStr, sizeof(rStr), "%u", round1);
+    lv_label_set_text(gSpMarginLabels[v], rStr);
     if (isCurrent) {
-      lv_obj_set_style_bg_color(gSpMarginBoxes[r], lv_color_hex(kColGold), LV_PART_MAIN);
-      lv_obj_set_style_text_color(gSpMarginLabels[r], lv_color_hex(kColWhite), LV_PART_MAIN);
+      lv_obj_set_style_bg_color(gSpMarginLabels[v], lv_color_hex(kColGold), LV_PART_MAIN);
+      lv_obj_set_style_text_color(gSpMarginLabels[v], lv_color_hex(kColWhite), LV_PART_MAIN);
     } else {
-      lv_obj_set_style_bg_color(gSpMarginBoxes[r], lv_color_hex(marginColorForRound(round1)), LV_PART_MAIN);
-      lv_obj_set_style_text_color(gSpMarginLabels[r], lv_color_hex(round1 >= 16 ? kColWhite : kColTextDark), LV_PART_MAIN);
+      lv_obj_set_style_bg_color(gSpMarginLabels[v], lv_color_hex(marginColorForRound(round1)), LV_PART_MAIN);
+      lv_obj_set_style_text_color(gSpMarginLabels[v], lv_color_hex(round1 >= 16 ? kColWhite : kColTextDark), LV_PART_MAIN);
     }
 
     for (uint8_t p = 0; p < n; p++) {
       // Score cell
-      lv_obj_set_style_bg_color(gSpScoreBoxes[r][p], lv_color_hex(baseRowBg), LV_PART_MAIN);
+      lv_obj_set_style_bg_color(gSpScoreLabels[v][p], lv_color_hex(baseRowBg), LV_PART_MAIN);
       if (rd.completed) {
         runningTotal[p] += calculateRoundDelta(rd.bid[p], rd.tricks[p]);
         char sBuf[12];
         snprintf(sBuf, sizeof(sBuf), "%d", runningTotal[p]);
-        lv_label_set_text(gSpScoreLabels[r][p], sBuf);
-        lv_obj_set_style_text_color(gSpScoreLabels[r][p],
+        lv_label_set_text(gSpScoreLabels[v][p], sBuf);
+        lv_obj_set_style_text_color(gSpScoreLabels[v][p],
                                     lv_color_hex(runningTotal[p] < 0 ? kColRedText : kColTextDark),
                                     LV_PART_MAIN);
       } else {
-        lv_label_set_text(gSpScoreLabels[r][p], "");
+        lv_label_set_text(gSpScoreLabels[v][p], "");
       }
 
       // Bid cell
@@ -620,20 +711,34 @@ void refreshScorepad() {
         const bool hit = (rd.bid[p] == rd.tricks[p]);
         char bBuf[8];
         snprintf(bBuf, sizeof(bBuf), "%d", rd.bid[p]);
-        lv_label_set_text(gSpBidLabels[r][p], bBuf);
-        lv_obj_set_style_bg_color(gSpBidBoxes[r][p], lv_color_hex(hit ? kColGreenBg : kColRedBg), LV_PART_MAIN);
-        lv_obj_set_style_text_color(gSpBidLabels[r][p], lv_color_hex(hit ? kColGreenText : kColRedText), LV_PART_MAIN);
+        lv_label_set_text(gSpBidLabels[v][p], bBuf);
+        lv_obj_set_style_bg_color(gSpBidLabels[v][p], lv_color_hex(hit ? kColGreenBg : kColRedBg), LV_PART_MAIN);
+        lv_obj_set_style_text_color(gSpBidLabels[v][p], lv_color_hex(hit ? kColGreenText : kColRedText), LV_PART_MAIN);
       } else if (rd.bidsEntered && rd.bid[p] >= 0) {
         char bBuf[8];
         snprintf(bBuf, sizeof(bBuf), "%d", rd.bid[p]);
-        lv_label_set_text(gSpBidLabels[r][p], bBuf);
-        lv_obj_set_style_bg_color(gSpBidBoxes[r][p], lv_color_hex(kColBlueBg), LV_PART_MAIN);
-        lv_obj_set_style_text_color(gSpBidLabels[r][p], lv_color_hex(kColBlueText), LV_PART_MAIN);
+        lv_label_set_text(gSpBidLabels[v][p], bBuf);
+        lv_obj_set_style_bg_color(gSpBidLabels[v][p], lv_color_hex(kColBlueBg), LV_PART_MAIN);
+        lv_obj_set_style_text_color(gSpBidLabels[v][p], lv_color_hex(kColBlueText), LV_PART_MAIN);
       } else {
-        lv_label_set_text(gSpBidLabels[r][p], "");
-        lv_obj_set_style_bg_color(gSpBidBoxes[r][p], lv_color_hex(baseRowBg), LV_PART_MAIN);
+        lv_label_set_text(gSpBidLabels[v][p], "");
+        lv_obj_set_style_bg_color(gSpBidLabels[v][p], lv_color_hex(baseRowBg), LV_PART_MAIN);
       }
     }
+  }
+
+  // Update scroll button enabled/dimmed state
+  const bool canUp = (gSpTopRow > 0);
+  const bool canDown = (gSpTopRow < maxTop);
+  lv_obj_set_style_bg_color(gSpUpBtn, lv_color_hex(canUp ? kColSlateHeader : kColNavyDark), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(gSpDownBtn, lv_color_hex(canDown ? kColSlateHeader : kColNavyDark), LV_PART_MAIN);
+  lv_obj_t *upLbl = lv_obj_get_child(gSpUpBtn, 0);
+  lv_obj_t *dnLbl = lv_obj_get_child(gSpDownBtn, 0);
+  if (upLbl != nullptr) {
+    lv_obj_set_style_text_color(upLbl, lv_color_hex(canUp ? kColWhite : kColTextMuted), LV_PART_MAIN);
+  }
+  if (dnLbl != nullptr) {
+    lv_obj_set_style_text_color(dnLbl, lv_color_hex(canDown ? kColWhite : kColTextMuted), LV_PART_MAIN);
   }
 
   // CTA button
@@ -649,13 +754,6 @@ void refreshScorepad() {
     lv_obj_set_style_bg_color(gSpCtaBtn, lv_color_hex(kColGoldDark), LV_PART_MAIN);
   }
   lv_label_set_text(gSpCtaLabel, ctaBuf);
-
-  // Auto-scroll to keep active round comfortably visible
-  if (gState->phase != RoundPhase::kGameOver && gState->currentRound >= 1) {
-    const int32_t targetTop = static_cast<int32_t>(gState->currentRound - 1) * kScorepadRowH - (kScorepadRowH * 3);
-    const lv_coord_t scrollY = static_cast<lv_coord_t>(max<int32_t>(0, targetTop));
-    lv_obj_scroll_to_y(gSpScrollCont, scrollY, LV_ANIM_OFF);
-  }
 }
 
 void buildScorepadScreen() {
@@ -678,31 +776,23 @@ void buildScorepadScreen() {
   // Fixed player header row
   gSpHeaderRow = makePlainBox(gScorepadScreen, 0, kScorepadTopH, kScreenWidth, kScorepadHeaderH, kColHeaderBg);
 
-  // Scrollable score grid
-  gSpScrollCont = lv_obj_create(gScorepadScreen);
-  lv_obj_remove_style_all(gSpScrollCont);
-  lv_obj_set_pos(gSpScrollCont, 0, kScorepadGridY);
-  lv_obj_set_size(gSpScrollCont, kScreenWidth, kScorepadGridH);
-  lv_obj_set_style_bg_color(gSpScrollCont, lv_color_hex(kColPaperBg), LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(gSpScrollCont, LV_OPA_COVER, LV_PART_MAIN);
-  lv_obj_set_scroll_dir(gSpScrollCont, LV_DIR_VER);
-  lv_obj_set_scrollbar_mode(gSpScrollCont, LV_SCROLLBAR_MODE_OFF);
-  lv_obj_clear_flag(gSpScrollCont, LV_OBJ_FLAG_SCROLL_ELASTIC);
+  // Fixed 7-row virtualized grid container (non-scrollable)
+  gSpGridCont = makePlainBox(gScorepadScreen, 0, kScorepadGridY, kScreenWidth, kScorepadGridH, kColPaperBg);
 
   // Bottom action bar
   lv_obj_t *bottom = makePlainBox(gScorepadScreen, 0, kScorepadBottomY, kScreenWidth, kScorepadBottomH, kColSlateBar);
-  lv_obj_t *upBtn = makeButton(bottom, 4, 3, 34, 28, kColSlateHeader, LV_SYMBOL_UP, &lv_font_montserrat_14, kColWhite, 5);
-  lv_obj_add_event_cb(upBtn, onScorepadScrollUp, LV_EVENT_CLICKED, nullptr);
+  gSpUpBtn = makeButton(bottom, 4, 3, 34, 28, kColSlateHeader, LV_SYMBOL_UP, &lv_font_montserrat_14, kColWhite, 5);
+  lv_obj_add_event_cb(gSpUpBtn, onScorepadScrollUp, LV_EVENT_CLICKED, nullptr);
 
-  lv_obj_t *downBtn = makeButton(bottom, 42, 3, 34, 28, kColSlateHeader, LV_SYMBOL_DOWN, &lv_font_montserrat_14, kColWhite, 5);
-  lv_obj_add_event_cb(downBtn, onScorepadScrollDown, LV_EVENT_CLICKED, nullptr);
+  gSpDownBtn = makeButton(bottom, 42, 3, 34, 28, kColSlateHeader, LV_SYMBOL_DOWN, &lv_font_montserrat_14, kColWhite, 5);
+  lv_obj_add_event_cb(gSpDownBtn, onScorepadScrollDown, LV_EVENT_CLICKED, nullptr);
 
   gSpCtaBtn = makeButton(bottom, 82, 3, 234, 28, kColBlue, "R1: Ansagen eintragen " LV_SYMBOL_RIGHT,
                          &lv_font_montserrat_14, kColWhite, 5, &gSpCtaLabel);
   lv_obj_add_event_cb(gSpCtaBtn, onScorepadCtaClicked, LV_EVENT_CLICKED, nullptr);
 }
 
-// ---------- Entry Screen Callbacks & Logic ----------
+// ---------- Entry Screen Callbacks & Logic (Zero In-Callback Deletion) ----------
 
 int16_t computeDraftSum(uint8_t &unsetCount, uint8_t &lastUnsetIdx, int16_t &sumOthersForSelected) {
   int16_t total = 0;
@@ -743,7 +833,7 @@ bool isNumberForbiddenForSelected(int8_t value) {
 
 void onEntryBackClicked(lv_event_t *e) {
   static_cast<void>(e);
-  refreshScorepad();
+  refreshScorepad(false);
   showScreen(ScreenId::kScorepad);
 }
 
@@ -816,112 +906,40 @@ void onEntrySaveClicked(lv_event_t *e) {
     refreshRankingsUi();
     showScreen(ScreenId::kRankings);
   } else {
-    refreshScorepad();
+    refreshScorepad(true);
     showScreen(ScreenId::kScorepad);
   }
 }
 
-void rebuildEntryPlayerStrip() {
-  lv_obj_clean(gEntryPlayerStrip);
+void layoutEntryWidgets() {
   if (gState == nullptr) {
     return;
   }
   const uint8_t n = gState->playerCount;
-  const uint8_t dealer = getDealerForRound(*gState, gEntryRound);
-  const RoundData &rd = gState->rounds[gEntryRound - 1];
   const lv_coord_t gap = 2;
   const lv_coord_t totalW = 312;
   const lv_coord_t cardW = static_cast<lv_coord_t>((totalW - gap * (n - 1)) / n);
-  const uint8_t maxNameChars = (n >= 6) ? 5 : ((n == 5) ? 6 : 8);
 
-  for (uint8_t p = 0; p < n; p++) {
-    const lv_coord_t x = static_cast<lv_coord_t>(p * (cardW + gap));
-    const lv_coord_t w = (p == n - 1) ? static_cast<lv_coord_t>(totalW - x) : cardW;
-    const bool selected = (p == gEntrySelectedPlayer);
-    const int8_t val = gEntryDraft[p];
-    const int8_t bidVal = rd.bid[p];
-
-    uint32_t bg = kColWhite;
-    uint32_t valColor = kColTextDark;
-    if (gEntryMode == EntryMode::kTricks && val >= 0 && bidVal >= 0) {
-      if (val == bidVal) {
-        bg = kColGreenBg;
-        valColor = kColGreenText;
-      } else {
-        bg = kColRedBg;
-        valColor = kColRedText;
-      }
-    } else if (selected) {
-      bg = (gEntryMode == EntryMode::kBids) ? kColBlueBg : kColGreenBg;
-    }
-
-    lv_obj_t *card = lv_btn_create(gEntryPlayerStrip);
-    lv_obj_remove_style_all(card);
-    lv_obj_set_pos(card, x, 0);
-    lv_obj_set_size(card, w, 46);
-    lv_obj_set_style_bg_color(card, lv_color_hex(bg), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(card, 5, LV_PART_MAIN);
-    lv_obj_set_style_border_width(card, selected ? 3 : 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(card,
-                                  lv_color_hex(selected ? (gEntryMode == EntryMode::kBids ? kColBlue : kColGold) : kColSubBorder),
-                                  LV_PART_MAIN);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(card, onEntryPlayerClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(p)));
-
-    char shortName[kMaxNameLen + 2];
-    formatShortName(gState->playerNames[p], shortName, sizeof(shortName) - 1, maxNameChars);
-    if (p == dealer) {
-      std::strcat(shortName, "*");
-    }
-
-    lv_obj_t *nameLbl = lv_label_create(card);
-    lv_obj_set_width(nameLbl, w - 2);
-    lv_obj_set_style_text_font(nameLbl, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_set_style_text_color(nameLbl, lv_color_hex(kColTextDark), LV_PART_MAIN);
-    lv_obj_set_style_text_align(nameLbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_label_set_long_mode(nameLbl, LV_LABEL_LONG_CLIP);
-    lv_label_set_text(nameLbl, shortName);
-    lv_obj_align(nameLbl, LV_ALIGN_TOP_MID, 0, 2);
-
-    char valBuf[12];
-    if (val < 0) {
-      snprintf(valBuf, sizeof(valBuf), "?");
+  for (uint8_t p = 0; p < kMaxPlayers; p++) {
+    if (p < n) {
+      const lv_coord_t x = static_cast<lv_coord_t>(p * (cardW + gap));
+      const lv_coord_t w = (p == n - 1) ? static_cast<lv_coord_t>(totalW - x) : cardW;
+      lv_obj_clear_flag(gEntryPlayerCards[p], LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_pos(gEntryPlayerCards[p], x, 0);
+      lv_obj_set_size(gEntryPlayerCards[p], w, 46);
+      lv_obj_set_width(gEntryPlayerNameLbls[p], w - 2);
+      lv_obj_align(gEntryPlayerNameLbls[p], LV_ALIGN_TOP_MID, 0, 2);
     } else {
-      snprintf(valBuf, sizeof(valBuf), "%d", val);
+      lv_obj_add_flag(gEntryPlayerCards[p], LV_OBJ_FLAG_HIDDEN);
     }
-
-    const bool showBidHint = (gEntryMode == EntryMode::kTricks && bidVal >= 0);
-    lv_obj_t *valLbl = lv_label_create(card);
-    lv_obj_set_style_text_font(valLbl, showBidHint ? &lv_font_montserrat_14 : &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(valLbl, lv_color_hex(val < 0 ? kColTextMuted : valColor), LV_PART_MAIN);
-    lv_label_set_text(valLbl, valBuf);
-    lv_obj_align(valLbl, LV_ALIGN_CENTER, 0, showBidHint ? 2 : 6);
-
-    if (showBidHint) {
-      char bidBuf[10];
-      snprintf(bidBuf, sizeof(bidBuf), "A:%d", bidVal);
-      lv_obj_t *bidLbl = lv_label_create(card);
-      lv_obj_set_style_text_font(bidLbl, &lv_font_montserrat_12, LV_PART_MAIN);
-      lv_obj_set_style_text_color(bidLbl, lv_color_hex(kColBlueText), LV_PART_MAIN);
-      lv_label_set_text(bidLbl, bidBuf);
-      lv_obj_align(bidLbl, LV_ALIGN_BOTTOM_MID, 0, -1);
-    }
-  }
-}
-
-void rebuildEntryNumGrid() {
-  lv_obj_clean(gEntryNumGrid);
-  if (gState == nullptr) {
-    return;
   }
 
   const uint8_t count = static_cast<uint8_t>(gEntryRound + 1);  // 0..roundNum
   uint8_t cols = 7;
   uint8_t rows = 3;
-  lv_coord_t yStart = 0;
+  lv_coord_t yStart = 2;
   lv_coord_t btnH = 35;
-  const lv_coord_t gap = 3;
+  const lv_coord_t numGap = 3;
 
   if (count <= 5) {
     cols = count;
@@ -945,66 +963,22 @@ void rebuildEntryNumGrid() {
     yStart = 2;
   }
 
-  const lv_coord_t totalW = 312;
-  const lv_coord_t btnW = static_cast<lv_coord_t>((totalW - gap * (cols - 1)) / cols);
+  const lv_coord_t btnW = static_cast<lv_coord_t>((totalW - numGap * (cols - 1)) / cols);
   const lv_font_t *numFont = (rows <= 2) ? &lv_font_montserrat_20 : &lv_font_montserrat_16;
 
-  uint8_t unsetCount = 0;
-  uint8_t lastUnsetIdx = 0;
-  int16_t sumOthers = 0;
-  computeDraftSum(unsetCount, lastUnsetIdx, sumOthers);
-  const int16_t remaining = static_cast<int16_t>(gEntryRound) - sumOthers;
-  const int8_t selectedBid = gState->rounds[gEntryRound - 1].bid[gEntrySelectedPlayer];
-  const int8_t selectedCur = gEntryDraft[gEntrySelectedPlayer];
-
-  for (uint8_t i = 0; i < count; i++) {
-    const uint8_t col = static_cast<uint8_t>(i % cols);
-    const uint8_t row = static_cast<uint8_t>(i / cols);
-    const lv_coord_t x = static_cast<lv_coord_t>(col * (btnW + gap));
-    const lv_coord_t y = static_cast<lv_coord_t>(yStart + row * (btnH + gap));
-
-    const bool forbidden = isNumberForbiddenForSelected(static_cast<int8_t>(i));
-    const bool isCurrentVal = (selectedCur == static_cast<int8_t>(i));
-    const bool isBidHint = (gEntryMode == EntryMode::kTricks && selectedBid == static_cast<int8_t>(i));
-    const bool isAutoRemaining = (gEntryMode == EntryMode::kTricks &&
-                                  (unsetCount == 1 && lastUnsetIdx == gEntrySelectedPlayer) &&
-                                  remaining == static_cast<int16_t>(i));
-
-    uint32_t bg = kColWhite;
-    uint32_t txtCol = kColTextDark;
-    uint32_t borderCol = kColSubBorder;
-    lv_coord_t borderW = 1;
-
-    if (forbidden) {
-      bg = kColRedBg;
-      txtCol = kColRedText;
-      borderCol = kColRed;
-      borderW = 2;
-    } else if (isCurrentVal) {
-      bg = (gEntryMode == EntryMode::kBids) ? kColBlue : kColGreen;
-      txtCol = kColWhite;
-      borderCol = (gEntryMode == EntryMode::kBids) ? kColBlueDark : kColGreenDark;
-      borderW = 2;
-    } else if (isAutoRemaining) {
-      borderCol = kColGreen;
-      borderW = 3;
-    } else if (isBidHint) {
-      borderCol = kColBlue;
-      borderW = 2;
-    }
-
-    char numBuf[10];
-    if (forbidden) {
-      snprintf(numBuf, sizeof(numBuf), "X%u", i);
+  for (uint8_t i = 0; i < kMaxEntryNums; i++) {
+    if (i < count) {
+      const uint8_t col = static_cast<uint8_t>(i % cols);
+      const uint8_t row = static_cast<uint8_t>(i / cols);
+      const lv_coord_t x = static_cast<lv_coord_t>(col * (btnW + numGap));
+      const lv_coord_t y = static_cast<lv_coord_t>(yStart + row * (btnH + numGap));
+      lv_obj_clear_flag(gEntryNumBtns[i], LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_pos(gEntryNumBtns[i], x, y);
+      lv_obj_set_size(gEntryNumBtns[i], btnW, btnH);
+      lv_obj_set_style_text_font(gEntryNumLbls[i], numFont, LV_PART_MAIN);
+      lv_obj_center(gEntryNumLbls[i]);
     } else {
-      snprintf(numBuf, sizeof(numBuf), "%u", i);
-    }
-
-    lv_obj_t *btn = makeButton(gEntryNumGrid, x, y, btnW, btnH, bg, numBuf, numFont, txtCol, 6);
-    lv_obj_set_style_border_width(btn, borderW, LV_PART_MAIN);
-    lv_obj_set_style_border_color(btn, lv_color_hex(borderCol), LV_PART_MAIN);
-    if (!forbidden) {
-      lv_obj_add_event_cb(btn, onEntryNumberClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
+      lv_obj_add_flag(gEntryNumBtns[i], LV_OBJ_FLAG_HIDDEN);
     }
   }
 }
@@ -1013,6 +987,7 @@ void refreshEntryUi() {
   if (gState == nullptr) {
     return;
   }
+  const uint8_t n = gState->playerCount;
   const bool isBids = (gEntryMode == EntryMode::kBids);
   lv_obj_set_style_bg_color(gEntryTopBar, lv_color_hex(isBids ? kColBlueDark : kColGreenDark), LV_PART_MAIN);
 
@@ -1052,17 +1027,130 @@ void refreshEntryUi() {
       lv_obj_set_style_text_color(gEntrySumLabel, lv_color_hex(kColWhite), LV_PART_MAIN);
     }
   } else {
-    lv_obj_set_style_text_color(gEntrySumLabel,
-                                lv_color_hex(sum == static_cast<int16_t>(gEntryRound) ? 0xBBF7D0 : (unsetCount == 0 ? 0xFECACA : kColWhite)),
-                                LV_PART_MAIN);
+    lv_obj_set_style_text_color(
+        gEntrySumLabel,
+        lv_color_hex(sum == static_cast<int16_t>(gEntryRound) ? 0xBBF7D0 : (unsetCount == 0 ? 0xFECACA : kColWhite)),
+        LV_PART_MAIN);
   }
 
-  rebuildEntryPlayerStrip();
-  rebuildEntryNumGrid();
+  // Update player selector cards in place
+  const uint8_t dealer = getDealerForRound(*gState, gEntryRound);
+  const uint8_t maxNameChars = (n >= 6) ? 5 : ((n == 5) ? 6 : 8);
+
+  for (uint8_t p = 0; p < n; p++) {
+    const bool selected = (p == gEntrySelectedPlayer);
+    const int8_t val = gEntryDraft[p];
+    const int8_t bidVal = rd.bid[p];
+
+    uint32_t bg = kColWhite;
+    uint32_t valColor = kColTextDark;
+    if (!isBids && val >= 0 && bidVal >= 0) {
+      if (val == bidVal) {
+        bg = kColGreenBg;
+        valColor = kColGreenText;
+      } else {
+        bg = kColRedBg;
+        valColor = kColRedText;
+      }
+    } else if (selected) {
+      bg = isBids ? kColBlueBg : kColGreenBg;
+    }
+
+    lv_obj_set_style_bg_color(gEntryPlayerCards[p], lv_color_hex(bg), LV_PART_MAIN);
+    lv_obj_set_style_border_width(gEntryPlayerCards[p], selected ? 3 : 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(gEntryPlayerCards[p],
+                                  lv_color_hex(selected ? (isBids ? kColBlue : kColGold) : kColSubBorder),
+                                  LV_PART_MAIN);
+
+    char shortName[kMaxNameLen + 2];
+    formatShortName(gState->playerNames[p], shortName, sizeof(shortName) - 1, maxNameChars);
+    if (p == dealer) {
+      std::strcat(shortName, "*");
+    }
+    lv_label_set_text(gEntryPlayerNameLbls[p], shortName);
+
+    char valBuf[12];
+    if (val < 0) {
+      snprintf(valBuf, sizeof(valBuf), "?");
+    } else {
+      snprintf(valBuf, sizeof(valBuf), "%d", val);
+    }
+
+    const bool showBidHint = (!isBids && bidVal >= 0);
+    lv_obj_set_style_text_font(gEntryPlayerValLbls[p],
+                               showBidHint ? &lv_font_montserrat_14 : &lv_font_montserrat_16,
+                               LV_PART_MAIN);
+    lv_obj_set_style_text_color(gEntryPlayerValLbls[p], lv_color_hex(val < 0 ? kColTextMuted : valColor), LV_PART_MAIN);
+    lv_label_set_text(gEntryPlayerValLbls[p], valBuf);
+    lv_obj_align(gEntryPlayerValLbls[p], LV_ALIGN_CENTER, 0, showBidHint ? 2 : 6);
+
+    if (showBidHint) {
+      char bidBuf[10];
+      snprintf(bidBuf, sizeof(bidBuf), "A:%d", bidVal);
+      lv_label_set_text(gEntryPlayerBidLbls[p], bidBuf);
+      lv_obj_clear_flag(gEntryPlayerBidLbls[p], LV_OBJ_FLAG_HIDDEN);
+      lv_obj_align(gEntryPlayerBidLbls[p], LV_ALIGN_BOTTOM_MID, 0, -1);
+    } else {
+      lv_obj_add_flag(gEntryPlayerBidLbls[p], LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+
+  // Update number grid buttons in place
+  const uint8_t count = static_cast<uint8_t>(gEntryRound + 1);
+  const int16_t remaining = static_cast<int16_t>(gEntryRound) - sumOthers;
+  const int8_t selectedBid = rd.bid[gEntrySelectedPlayer];
+  const int8_t selectedCur = gEntryDraft[gEntrySelectedPlayer];
+
+  for (uint8_t i = 0; i < count; i++) {
+    const bool forbidden = isNumberForbiddenForSelected(static_cast<int8_t>(i));
+    const bool isCurrentVal = (selectedCur == static_cast<int8_t>(i));
+    const bool isBidHint = (!isBids && selectedBid == static_cast<int8_t>(i));
+    const bool isAutoRemaining = (!isBids &&
+                                  (unsetCount == 1 && lastUnsetIdx == gEntrySelectedPlayer) &&
+                                  remaining == static_cast<int16_t>(i));
+
+    uint32_t bg = kColWhite;
+    uint32_t txtCol = kColTextDark;
+    uint32_t borderCol = kColSubBorder;
+    lv_coord_t borderW = 1;
+
+    if (forbidden) {
+      bg = kColRedBg;
+      txtCol = kColRedText;
+      borderCol = kColRed;
+      borderW = 2;
+    } else if (isCurrentVal) {
+      bg = isBids ? kColBlue : kColGreen;
+      txtCol = kColWhite;
+      borderCol = isBids ? kColBlueDark : kColGreenDark;
+      borderW = 2;
+    } else if (isAutoRemaining) {
+      borderCol = kColGreen;
+      borderW = 3;
+    } else if (isBidHint) {
+      borderCol = kColBlue;
+      borderW = 2;
+    }
+
+    char numBuf[10];
+    if (forbidden) {
+      snprintf(numBuf, sizeof(numBuf), "X%u", i);
+      lv_obj_add_state(gEntryNumBtns[i], LV_STATE_DISABLED);
+    } else {
+      snprintf(numBuf, sizeof(numBuf), "%u", i);
+      lv_obj_clear_state(gEntryNumBtns[i], LV_STATE_DISABLED);
+    }
+
+    lv_obj_set_style_bg_color(gEntryNumBtns[i], lv_color_hex(bg), LV_PART_MAIN);
+    lv_obj_set_style_border_width(gEntryNumBtns[i], borderW, LV_PART_MAIN);
+    lv_obj_set_style_border_color(gEntryNumBtns[i], lv_color_hex(borderCol), LV_PART_MAIN);
+    lv_obj_set_style_text_color(gEntryNumLbls[i], lv_color_hex(txtCol), LV_PART_MAIN);
+    lv_label_set_text(gEntryNumLbls[i], numBuf);
+    lv_obj_center(gEntryNumLbls[i]);
+  }
 
   // Status line
   char statusBuf[48];
-  const uint8_t dealer = getDealerForRound(*gState, gEntryRound);
   if (isBids) {
     if (unsetCount == 0 && gState->forbidExactBidSum && sum == static_cast<int16_t>(gEntryRound)) {
       snprintf(statusBuf, sizeof(statusBuf), "Summe != %u!", gEntryRound);
@@ -1113,8 +1201,57 @@ void buildEntryScreen() {
 
   gEntrySumLabel = makeLabel(gEntryTopBar, 228, 7, 88, 18, "Sum: 0/1", &lv_font_montserrat_14, kColWhite, LV_TEXT_ALIGN_RIGHT);
 
+  // Pre-create player selector cards once
   gEntryPlayerStrip = makePlainBox(gEntryScreen, 4, 33, 312, 46, kColPaperBg);
+  for (uint8_t p = 0; p < kMaxPlayers; p++) {
+    lv_obj_t *card = lv_btn_create(gEntryPlayerStrip);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_pos(card, 0, 0);
+    lv_obj_set_size(card, 50, 46);
+    lv_obj_set_style_bg_color(card, lv_color_hex(kColWhite), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(card, 5, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, lv_color_hex(kColSubBorder), LV_PART_MAIN);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(card, onEntryPlayerClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(p)));
+
+    lv_obj_t *nameLbl = lv_label_create(card);
+    lv_obj_set_style_text_font(nameLbl, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_color(nameLbl, lv_color_hex(kColTextDark), LV_PART_MAIN);
+    lv_obj_set_style_text_align(nameLbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_label_set_long_mode(nameLbl, LV_LABEL_LONG_CLIP);
+    lv_label_set_text(nameLbl, "");
+
+    lv_obj_t *valLbl = lv_label_create(card);
+    lv_obj_set_style_text_font(valLbl, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_color(valLbl, lv_color_hex(kColTextMuted), LV_PART_MAIN);
+    lv_label_set_text(valLbl, "?");
+
+    lv_obj_t *bidLbl = lv_label_create(card);
+    lv_obj_set_style_text_font(bidLbl, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_color(bidLbl, lv_color_hex(kColBlueText), LV_PART_MAIN);
+    lv_label_set_text(bidLbl, "");
+    lv_obj_add_flag(bidLbl, LV_OBJ_FLAG_HIDDEN);
+
+    gEntryPlayerCards[p] = card;
+    gEntryPlayerNameLbls[p] = nameLbl;
+    gEntryPlayerValLbls[p] = valLbl;
+    gEntryPlayerBidLbls[p] = bidLbl;
+  }
+
+  // Pre-create adaptive number buttons (0..20) once
   gEntryNumGrid = makePlainBox(gEntryScreen, 4, 83, 312, 114, kColPaperBg);
+  for (uint8_t i = 0; i < kMaxEntryNums; i++) {
+    char numBuf[6];
+    snprintf(numBuf, sizeof(numBuf), "%u", i);
+    lv_obj_t *btn = makeButton(gEntryNumGrid, 0, 0, 42, 35, kColWhite, numBuf,
+                               &lv_font_montserrat_16, kColTextDark, 6, &gEntryNumLbls[i]);
+    lv_obj_set_style_border_width(btn, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(btn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
+    lv_obj_add_event_cb(btn, onEntryNumberClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
+    gEntryNumBtns[i] = btn;
+  }
 
   lv_obj_t *bottom = makePlainBox(gEntryScreen, 0, 201, kScreenWidth, 39, kColHeaderBg);
   gEntryStatusLabel = makeLabel(bottom, 6, 10, 164, 22, "Geber:", &lv_font_montserrat_14, kColTextDark, LV_TEXT_ALIGN_LEFT);
@@ -1123,7 +1260,7 @@ void buildEntryScreen() {
   lv_obj_add_event_cb(gEntrySaveBtn, onEntrySaveClicked, LV_EVENT_CLICKED, nullptr);
 }
 
-// ---------- Name Editor (German QWERTZ) ----------
+// ---------- Name Editor (German QWERTZ, Zero In-Callback Deletion) ----------
 
 void refreshNamePreview() {
   char buf[kMaxNameLen + 4];
@@ -1131,8 +1268,38 @@ void refreshNamePreview() {
   lv_label_set_text(gNamePreviewLabel, buf);
 }
 
-void onNameCharClicked(lv_event_t *e) {
-  const char ch = static_cast<char>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+void updateKeyboardLabels() {
+  const char *row1 = gNameNumbers ? "1234567890" : (gNameShift ? "QWERTZUIOP" : "qwertzuiop");
+  const char *row2 = gNameNumbers ? "-+_./:;()" : (gNameShift ? "ASDFGHJKL" : "asdfghjkl");
+  const char *row3 = gNameNumbers ? "!@#&*?-" : (gNameShift ? "YXCVBNM" : "yxcvbnm");
+
+  uint8_t idx = 0;
+  for (uint8_t i = 0; i < 10; i++) {
+    gKbChars[idx] = row1[i];
+    char txt[2] = {row1[i], '\0'};
+    lv_label_set_text(gKbCharLabels[idx], txt);
+    idx++;
+  }
+  for (uint8_t i = 0; i < 9; i++) {
+    gKbChars[idx] = row2[i];
+    char txt[2] = {row2[i], '\0'};
+    lv_label_set_text(gKbCharLabels[idx], txt);
+    idx++;
+  }
+  for (uint8_t i = 0; i < 7; i++) {
+    gKbChars[idx] = row3[i];
+    char txt[2] = {row3[i], '\0'};
+    lv_label_set_text(gKbCharLabels[idx], txt);
+    idx++;
+  }
+
+  const bool shiftActive = gNameShift && !gNameNumbers;
+  lv_obj_set_style_bg_color(gKbShiftBtn, lv_color_hex(shiftActive ? kColBlue : kColHeaderBg), LV_PART_MAIN);
+  lv_obj_set_style_text_color(gKbShiftLabel, lv_color_hex(shiftActive ? kColWhite : kColTextDark), LV_PART_MAIN);
+  lv_label_set_text(gKbModeLabel, gNameNumbers ? "ABC" : "123");
+}
+
+void appendCharToName(char ch) {
   if (gNameClearOnFirstKey) {
     gNameBuffer[0] = '\0';
     gNameClearOnFirstKey = false;
@@ -1145,9 +1312,22 @@ void onNameCharClicked(lv_event_t *e) {
   gNameBuffer[len + 1] = '\0';
   if (gNameShift && !gNameNumbers) {
     gNameShift = false;
-    rebuildKeyboard();
+    updateKeyboardLabels();
   }
   refreshNamePreview();
+}
+
+void onNameKeySlotClicked(lv_event_t *e) {
+  const uint8_t idx = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  if (idx >= kKbCharCount) {
+    return;
+  }
+  appendCharToName(gKbChars[idx]);
+}
+
+void onNameSpaceClicked(lv_event_t *e) {
+  static_cast<void>(e);
+  appendCharToName(' ');
 }
 
 void onNameBackspaceClicked(lv_event_t *e) {
@@ -1163,7 +1343,7 @@ void onNameBackspaceClicked(lv_event_t *e) {
   }
   if (std::strlen(gNameBuffer) == 0 && !gNameNumbers) {
     gNameShift = true;
-    rebuildKeyboard();
+    updateKeyboardLabels();
   }
   refreshNamePreview();
 }
@@ -1174,7 +1354,7 @@ void onNameClearClicked(lv_event_t *e) {
   gNameClearOnFirstKey = false;
   if (!gNameNumbers) {
     gNameShift = true;
-    rebuildKeyboard();
+    updateKeyboardLabels();
   }
   refreshNamePreview();
 }
@@ -1182,19 +1362,19 @@ void onNameClearClicked(lv_event_t *e) {
 void onNameShiftClicked(lv_event_t *e) {
   static_cast<void>(e);
   gNameShift = !gNameShift;
-  rebuildKeyboard();
+  updateKeyboardLabels();
 }
 
 void onNameModeToggleClicked(lv_event_t *e) {
   static_cast<void>(e);
   gNameNumbers = !gNameNumbers;
-  rebuildKeyboard();
+  updateKeyboardLabels();
 }
 
 void onNameCancelClicked(lv_event_t *e) {
   static_cast<void>(e);
   if (gNameReturnScreen == ScreenId::kScorepad) {
-    refreshScorepad();
+    refreshScorepad(false);
   } else {
     refreshSetupUi();
   }
@@ -1220,80 +1400,20 @@ void onNameOkClicked(lv_event_t *e) {
   saveGameState(*gState);
 
   if (gNameReturnScreen == ScreenId::kScorepad) {
-    refreshScorepad();
+    refreshScorepad(false);
   } else {
     refreshSetupUi();
   }
   showScreen(gNameReturnScreen);
 }
 
-void makeKey(lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h, char ch) {
-  char txt[2] = {ch, '\0'};
-  lv_obj_t *btn = makeButton(gNameKeyContainer, x, y, w, h, kColWhite, txt, &lv_font_montserrat_16, kColTextDark, 4);
+void createKbCharKey(uint8_t idx, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h) {
+  lv_obj_t *btn = makeButton(gNameKeyContainer, x, y, w, h, kColWhite, "?",
+                             &lv_font_montserrat_16, kColTextDark, 4, &gKbCharLabels[idx]);
   lv_obj_set_style_border_width(btn, 1, LV_PART_MAIN);
   lv_obj_set_style_border_color(btn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
-  lv_obj_add_event_cb(btn, onNameCharClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(ch)));
-}
-
-void rebuildKeyboard() {
-  lv_obj_clean(gNameKeyContainer);
-
-  const char *row1 = gNameNumbers ? "1234567890" : (gNameShift ? "QWERTZUIOP" : "qwertzuiop");
-  const char *row2 = gNameNumbers ? "-+_./:;()" : (gNameShift ? "ASDFGHJKL" : "asdfghjkl");
-  const char *row3 = gNameNumbers ? "!@#&*?" : (gNameShift ? "YXCVBNM" : "yxcvbnm");
-
-  // Row 1: 10 keys, 30x44, 2px gap
-  for (uint8_t i = 0; i < 10; i++) {
-    makeKey(static_cast<lv_coord_t>(1 + i * 32), 0, 30, 44, row1[i]);
-  }
-
-  // Row 2: 9 keys, 33x44, 2px gap, centered
-  for (uint8_t i = 0; i < 9; i++) {
-    makeKey(static_cast<lv_coord_t>(4 + i * 35), 48, 33, 44, row2[i]);
-  }
-
-  // Row 3: Shift + 7 keys + Backspace
-  lv_obj_t *shiftBtn = makeButton(gNameKeyContainer, 2, 96, 42, 44,
-                                  gNameShift && !gNameNumbers ? kColBlue : kColHeaderBg,
-                                  LV_SYMBOL_UP, &lv_font_montserrat_16,
-                                  gNameShift && !gNameNumbers ? kColWhite : kColTextDark, 4);
-  lv_obj_set_style_border_width(shiftBtn, 1, LV_PART_MAIN);
-  lv_obj_set_style_border_color(shiftBtn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
-  lv_obj_add_event_cb(shiftBtn, onNameShiftClicked, LV_EVENT_CLICKED, nullptr);
-
-  const uint8_t r3Len = static_cast<uint8_t>(std::strlen(row3));
-  for (uint8_t i = 0; i < r3Len; i++) {
-    makeKey(static_cast<lv_coord_t>(46 + i * 33), 96, 31, 44, row3[i]);
-  }
-
-  lv_obj_t *bsBtn = makeButton(gNameKeyContainer, 277, 96, 41, 44, kColRedBg,
-                               LV_SYMBOL_BACKSPACE, &lv_font_montserrat_16, kColRedText, 4);
-  lv_obj_set_style_border_width(bsBtn, 1, LV_PART_MAIN);
-  lv_obj_set_style_border_color(bsBtn, lv_color_hex(kColRed), LV_PART_MAIN);
-  lv_obj_add_event_cb(bsBtn, onNameBackspaceClicked, LV_EVENT_CLICKED, nullptr);
-
-  // Row 4: [123/ABC] [Leer] [Leeren] [OK]
-  lv_obj_t *modeBtn = makeButton(gNameKeyContainer, 4, 144, 58, 44, kColHeaderBg,
-                                 gNameNumbers ? "ABC" : "123", &lv_font_montserrat_14, kColTextDark, 4);
-  lv_obj_set_style_border_width(modeBtn, 1, LV_PART_MAIN);
-  lv_obj_set_style_border_color(modeBtn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
-  lv_obj_add_event_cb(modeBtn, onNameModeToggleClicked, LV_EVENT_CLICKED, nullptr);
-
-  lv_obj_t *spaceBtn = makeButton(gNameKeyContainer, 66, 144, 116, 44, kColWhite,
-                                  "Leer", &lv_font_montserrat_14, kColTextDark, 4);
-  lv_obj_set_style_border_width(spaceBtn, 1, LV_PART_MAIN);
-  lv_obj_set_style_border_color(spaceBtn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
-  lv_obj_add_event_cb(spaceBtn, onNameCharClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(' ')));
-
-  lv_obj_t *clrBtn = makeButton(gNameKeyContainer, 186, 144, 62, 44, kColRowActive,
-                                "Leeren", &lv_font_montserrat_12, kColTextDark, 4);
-  lv_obj_set_style_border_width(clrBtn, 1, LV_PART_MAIN);
-  lv_obj_set_style_border_color(clrBtn, lv_color_hex(kColGold), LV_PART_MAIN);
-  lv_obj_add_event_cb(clrBtn, onNameClearClicked, LV_EVENT_CLICKED, nullptr);
-
-  lv_obj_t *okBtn = makeButton(gNameKeyContainer, 252, 144, 64, 44, kColGreen,
-                               "OK", &lv_font_montserrat_16, kColWhite, 5);
-  lv_obj_add_event_cb(okBtn, onNameOkClicked, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_event_cb(btn, onNameKeySlotClicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(idx)));
+  gKbCharBtns[idx] = btn;
 }
 
 void buildNameScreen() {
@@ -1320,13 +1440,62 @@ void buildNameScreen() {
   lv_obj_add_event_cb(okTopBtn, onNameOkClicked, LV_EVENT_CLICKED, nullptr);
 
   gNameKeyContainer = makePlainBox(gNameScreen, 0, 46, kScreenWidth, 190, kColRowEven);
+
+  // Create all 26 character keys once
+  uint8_t idx = 0;
+  for (uint8_t i = 0; i < 10; i++) {
+    createKbCharKey(idx++, static_cast<lv_coord_t>(1 + i * 32), 0, 30, 44);
+  }
+  for (uint8_t i = 0; i < 9; i++) {
+    createKbCharKey(idx++, static_cast<lv_coord_t>(4 + i * 35), 48, 33, 44);
+  }
+
+  gKbShiftBtn = makeButton(gNameKeyContainer, 2, 96, 42, 44, kColBlue,
+                           LV_SYMBOL_UP, &lv_font_montserrat_16, kColWhite, 4, &gKbShiftLabel);
+  lv_obj_set_style_border_width(gKbShiftBtn, 1, LV_PART_MAIN);
+  lv_obj_set_style_border_color(gKbShiftBtn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
+  lv_obj_add_event_cb(gKbShiftBtn, onNameShiftClicked, LV_EVENT_CLICKED, nullptr);
+
+  for (uint8_t i = 0; i < 7; i++) {
+    createKbCharKey(idx++, static_cast<lv_coord_t>(46 + i * 33), 96, 31, 44);
+  }
+
+  lv_obj_t *bsBtn = makeButton(gNameKeyContainer, 277, 96, 41, 44, kColRedBg,
+                               LV_SYMBOL_BACKSPACE, &lv_font_montserrat_16, kColRedText, 4);
+  lv_obj_set_style_border_width(bsBtn, 1, LV_PART_MAIN);
+  lv_obj_set_style_border_color(bsBtn, lv_color_hex(kColRed), LV_PART_MAIN);
+  lv_obj_add_event_cb(bsBtn, onNameBackspaceClicked, LV_EVENT_CLICKED, nullptr);
+
+  gKbModeBtn = makeButton(gNameKeyContainer, 4, 144, 58, 44, kColHeaderBg,
+                          "123", &lv_font_montserrat_14, kColTextDark, 4, &gKbModeLabel);
+  lv_obj_set_style_border_width(gKbModeBtn, 1, LV_PART_MAIN);
+  lv_obj_set_style_border_color(gKbModeBtn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
+  lv_obj_add_event_cb(gKbModeBtn, onNameModeToggleClicked, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t *spaceBtn = makeButton(gNameKeyContainer, 66, 144, 116, 44, kColWhite,
+                                  "Leer", &lv_font_montserrat_14, kColTextDark, 4);
+  lv_obj_set_style_border_width(spaceBtn, 1, LV_PART_MAIN);
+  lv_obj_set_style_border_color(spaceBtn, lv_color_hex(kColSubBorder), LV_PART_MAIN);
+  lv_obj_add_event_cb(spaceBtn, onNameSpaceClicked, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t *clrBtn = makeButton(gNameKeyContainer, 186, 144, 62, 44, kColRowActive,
+                                "Leeren", &lv_font_montserrat_12, kColTextDark, 4);
+  lv_obj_set_style_border_width(clrBtn, 1, LV_PART_MAIN);
+  lv_obj_set_style_border_color(clrBtn, lv_color_hex(kColGold), LV_PART_MAIN);
+  lv_obj_add_event_cb(clrBtn, onNameClearClicked, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t *okBtn = makeButton(gNameKeyContainer, 252, 144, 64, 44, kColGreen,
+                               "OK", &lv_font_montserrat_16, kColWhite, 5);
+  lv_obj_add_event_cb(okBtn, onNameOkClicked, LV_EVENT_CLICKED, nullptr);
+
+  updateKeyboardLabels();
 }
 
 // ---------- Setup Screen ----------
 
 void onSetupResumeClicked(lv_event_t *e) {
   static_cast<void>(e);
-  refreshScorepad();
+  refreshScorepad(false);
   showScreen(ScreenId::kScorepad);
 }
 
@@ -1353,7 +1522,7 @@ void onSetupStartClicked(lv_event_t *e) {
   }
   startNewGame(*gState, gSetupPlayerCount, gSetupForbidExactSum);
   saveGameState(*gState);
-  refreshScorepad();
+  refreshScorepad(true);
   showScreen(ScreenId::kScorepad);
 }
 
@@ -1450,11 +1619,11 @@ void buildSetupScreen() {
   lv_obj_add_event_cb(startBtn, onSetupStartClicked, LV_EVENT_CLICKED, nullptr);
 }
 
-// ---------- Rankings Screen ----------
+// ---------- Rankings Screen (Pre-allocated once, updated in place) ----------
 
 void onRankBackClicked(lv_event_t *e) {
   static_cast<void>(e);
-  refreshScorepad();
+  refreshScorepad(false);
   showScreen(ScreenId::kScorepad);
 }
 
@@ -1468,12 +1637,17 @@ void refreshRankingsUi() {
     return;
   }
   lv_label_set_text(gRankTitleLabel, gState->phase == RoundPhase::kGameOver ? "ENDERGEBNIS" : "RANGLISTE");
-  lv_obj_clean(gRankListCont);
 
   PlayerStanding standings[kMaxPlayers];
   const uint8_t count = computeStandings(*gState, standings);
 
-  for (uint8_t i = 0; i < count; i++) {
+  for (uint8_t i = 0; i < kMaxPlayers; i++) {
+    if (i >= count) {
+      lv_obj_add_flag(gRankRows[i], LV_OBJ_FLAG_HIDDEN);
+      continue;
+    }
+    lv_obj_clear_flag(gRankRows[i], LV_OBJ_FLAG_HIDDEN);
+
     const PlayerStanding &st = standings[i];
     uint32_t rowBg = kColWhite;
     uint32_t borderCol = kColSubBorder;
@@ -1488,27 +1662,26 @@ void refreshRankingsUi() {
       borderCol = 0xEA580C;
     }
 
-    lv_obj_t *row = makePlainBox(gRankListCont, 0, static_cast<lv_coord_t>(i * 27), 304, 24, rowBg, 5);
-    lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(row, lv_color_hex(borderCol), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(gRankRows[i], lv_color_hex(rowBg), LV_PART_MAIN);
+    lv_obj_set_style_border_color(gRankRows[i], lv_color_hex(borderCol), LV_PART_MAIN);
 
     char rankBuf[8];
     snprintf(rankBuf, sizeof(rankBuf), "%u.", st.rank);
-    makeLabel(row, 8, 4, 28, 16, rankBuf, &lv_font_montserrat_14, kColTextDark, LV_TEXT_ALIGN_LEFT);
-
-    makeLabel(row, 38, 4, 120, 16, gState->playerNames[st.playerIdx], &lv_font_montserrat_14, kColTextDark, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_text(gRankPosLbls[i], rankBuf);
+    lv_label_set_text(gRankNameLbls[i], gState->playerNames[st.playerIdx]);
 
     char hitsBuf[18];
     snprintf(hitsBuf, sizeof(hitsBuf), "%u/%u Tr.", st.hits, st.roundsPlayed);
-    makeLabel(row, 162, 5, 68, 16, hitsBuf, &lv_font_montserrat_12, kColTextMuted, LV_TEXT_ALIGN_RIGHT);
+    lv_label_set_text(gRankHitsLbls[i], hitsBuf);
 
     char scoreBuf[16];
-    snprintf(scoreBuf, sizeof(scoreBuf), "%+d", st.score);
     if (st.score == 0) {
       snprintf(scoreBuf, sizeof(scoreBuf), "0");
+    } else {
+      snprintf(scoreBuf, sizeof(scoreBuf), "%+d", st.score);
     }
-    makeLabel(row, 234, 4, 62, 16, scoreBuf, &lv_font_montserrat_14,
-              st.score < 0 ? kColRedText : kColTextDark, LV_TEXT_ALIGN_RIGHT);
+    lv_label_set_text(gRankScoreLbls[i], scoreBuf);
+    lv_obj_set_style_text_color(gRankScoreLbls[i], lv_color_hex(st.score < 0 ? kColRedText : kColTextDark), LV_PART_MAIN);
   }
 }
 
@@ -1518,7 +1691,18 @@ void buildRankingsScreen() {
   lv_obj_t *top = makePlainBox(gRankingsScreen, 0, 0, kScreenWidth, 30, kColNavy);
   gRankTitleLabel = makeLabel(top, 0, 6, kScreenWidth, 18, "RANGLISTE", &lv_font_montserrat_16, kColGold, LV_TEXT_ALIGN_CENTER);
 
-  gRankListCont = makePlainBox(gRankingsScreen, 8, 36, 304, 162, kColPaperBg);
+  lv_obj_t *listCont = makePlainBox(gRankingsScreen, 8, 36, 304, 162, kColPaperBg);
+  for (uint8_t i = 0; i < kMaxPlayers; i++) {
+    lv_obj_t *row = makePlainBox(listCont, 0, static_cast<lv_coord_t>(i * 27), 304, 24, kColWhite, 5);
+    lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(row, lv_color_hex(kColSubBorder), LV_PART_MAIN);
+
+    gRankRows[i] = row;
+    gRankPosLbls[i] = makeLabel(row, 8, 4, 28, 16, "", &lv_font_montserrat_14, kColTextDark, LV_TEXT_ALIGN_LEFT);
+    gRankNameLbls[i] = makeLabel(row, 38, 4, 120, 16, "", &lv_font_montserrat_14, kColTextDark, LV_TEXT_ALIGN_LEFT);
+    gRankHitsLbls[i] = makeLabel(row, 162, 5, 68, 16, "", &lv_font_montserrat_12, kColTextMuted, LV_TEXT_ALIGN_RIGHT);
+    gRankScoreLbls[i] = makeLabel(row, 234, 4, 62, 16, "", &lv_font_montserrat_14, kColTextDark, LV_TEXT_ALIGN_RIGHT);
+  }
 
   lv_obj_t *backBtn = makeButton(gRankingsScreen, 8, 202, 148, 32, kColBlue,
                                  LV_SYMBOL_LEFT " Block", &lv_font_montserrat_14, kColWhite, 6);
@@ -1570,7 +1754,7 @@ void onOptDealerCycle(lv_event_t *e) {
   }
   gState->firstDealer = static_cast<uint8_t>((gState->firstDealer + 1) % gState->playerCount);
   saveGameState(*gState);
-  refreshScorepad();
+  refreshScorepad(false);
   refreshOptionsUi();
 }
 
@@ -1678,6 +1862,7 @@ void showScreen(ScreenId id) {
 
 void initWizardUi(WizardGameState &state) {
   gState = &state;
+  initStyles();
 
   buildScorepadScreen();
   buildEntryScreen();
@@ -1687,7 +1872,7 @@ void initWizardUi(WizardGameState &state) {
   buildOptionsOverlay();
 
   if (state.gameActive) {
-    refreshScorepad();
+    refreshScorepad(true);
     showScreen(ScreenId::kScorepad);
   } else {
     gSetupPlayerCount = state.playerCount;

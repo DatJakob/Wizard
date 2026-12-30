@@ -221,9 +221,10 @@ void initDisplayAndTouch(uint8_t initialBrightnessPercent) {
   touchSpi.begin(kTouchClkPin, kTouchMisoPin, kTouchMosiPin, kTouchCsPin);
 
   tft.begin();
+  digitalWrite(TFT_BL, TFT_BACKLIGHT_ON == HIGH ? LOW : HIGH);
   tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
-  setBacklightBrightness(initialBrightnessPercent);
+  currentBrightness = static_cast<uint8_t>(constrain(initialBrightnessPercent, 10, 100));
 
   lv_init();
   lv_disp_draw_buf_init(&drawBuffer, drawBuffer1, drawBuffer2, kScreenWidth * 16);
@@ -241,6 +242,11 @@ void initDisplayAndTouch(uint8_t initialBrightnessPercent) {
   inputDriver.type = LV_INDEV_TYPE_POINTER;
   inputDriver.read_cb = touchRead;
   lv_indev_drv_register(&inputDriver);
+}
+
+void enableDisplayBacklight() {
+  lv_refr_now(nullptr);
+  setBacklightBrightness(currentBrightness);
 }
 
 void setBacklightBrightness(uint8_t percent) {
